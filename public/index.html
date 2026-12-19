@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10392f">
+  <link rel="icon" href="data:,">
+  <title>Object Detection Lab — Knife, Pencil & Ruler</title>
+  <link rel="stylesheet" href="/style.css">
+    <script>
+    try {
+      if (localStorage.getItem("od_lab_session_v1")) {
+        document.documentElement.classList.add("restoring-session");
+      }
+    } catch {}
+  </script>
+  <style>
+    html.restoring-session #auth-view { display: none !important; }
+    #boot-screen {
+      min-height: 100vh;
+      display: none;
+      place-items: center;
+      background: #f4f6f3;
+      color: #10392f;
+      font-weight: 600;
+    }
+    html.restoring-session #boot-screen { display: grid; }
+  </style>
+
+  <script defer src="/vendor/ort.wasm.min.js"></script>
+  <script defer src="/detector.js"></script>
+  <script defer src="/supabase-client.js"></script>
+  <script defer src="/exports.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <div id="boot-screen">Restoring session...</div>
+  <div id="auth-view" class="auth-shell">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <span class="mark" aria-hidden="true">▣</span>
+        <div>
+          <h1>Object Detection Lab</h1>
+          <p class="muted">YOLO11n Browser Inference • M1 Knife • M2 Pencil • M3 Ruler</p>
+        </div>
+      </div>
+      <div id="config-warning" class="alert alert-warn" hidden>
+        Supabase keys are not configured yet. Add <code>SUPABASE_URL</code> and <code>SUPABASE_ANON_KEY</code> to <code>.env</code> (local) or Vercel Environment Variables.
+      </div>
+      <div class="auth-tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-auth-tab="signin">Sign In</button>
+        <button type="button" class="tab-btn" data-auth-tab="signup">Create Account</button>
+      </div>
+      <form id="auth-form" autocomplete="on">
+        <div id="name-wrap" hidden>
+          <label for="auth-name">Full name</label>
+          <input id="auth-name" type="text" placeholder="Juan Dela Cruz" autocomplete="name">
+        </div>
+        <label for="auth-email">Email</label>
+        <input id="auth-email" type="email" placeholder="you@example.com" required autocomplete="email">
+        <label for="auth-password">Password</label>
+        <input id="auth-password" type="password" placeholder="Minimum 6 characters" required minlength="6" autocomplete="current-password">
+        <button type="submit" id="auth-submit" class="primary full">Sign In</button>
+        <p id="auth-msg" class="auth-msg" role="status" aria-live="polite"></p>
+      </form>
+      <p class="small center muted">Images are analyzed inside your browser with ONNX Runtime Web. Only structured metadata and small thumbnails save to Supabase. <a href="/credits.html">Credits</a></p>
+    </div>
+  </div>
+
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="mast"><span class="mark" aria-hidden="true">▣</span><span>Object Detection Lab</span></div>
+        <div class="user-bar">
+          <span id="user-email" class="user-email"></span>
+          <span id="user-role" class="badge">USER</span>
+          <button type="button" id="logout-btn" class="ghost sm">Sign out</button>
+        </div>
+      </div>
+      <nav class="nav-tabs" aria-label="Workspace sections">
+        <button type="button" class="nav-btn active" data-tab="detect">Detect</button>
+        <button type="button" class="nav-btn" data-tab="batch">Batch</button>
+        <button type="button" class="nav-btn" data-tab="camera">Camera</button>
+        <button type="button" class="nav-btn" data-tab="history">History</button>
+        <button type="button" class="nav-btn" data-tab="analytics">Analytics</button>
+        <button type="button" class="nav-btn" data-tab="models">Models</button>
+        <button type="button" class="nav-btn" data-tab="feedback">Feedback</button>
+        <button type="button" class="nav-btn" data-tab="admin" id="admin-tab-btn" hidden>Admin</button>
+      </nav>
+    </header>
+
+    <main class="container">
+      <!-- TAB 1: DETECT -->
+      <section id="tab-detect" class="tab-panel active">
+        <div class="section-head">
+          <h1>Single Image Detection</h1>
+          <p class="muted">Upload or drag a photo, choose one model or all three, and adjust confidence live.</p>
+        </div>
+        <div class="workbench">
+          <div class="panel tools">
+            <label for="detector">Model selector</label>
+            <select id="detector" disabled></select>
+
+            <label for="photo">Upload photo (JPG, PNG, WebP ≤ 10 MB)</label>
+            <div id="dropzone" class="dropzone" tabindex="0">
+              <input type="file" id="photo" accept="image/jpeg,image/png,image/webp">
+              <p class="small">Drag & drop an image here or click above to browse.</p>
+            </div>
+            <p class="small muted" id="file-name">No file selected</p>
+
+            <p class="label">Starter samples (also useful for testing 0-object alerts)</p>
+            <div id="samples" class="samples"></div>
+
+            <label for="confidence" class="range-label">
+              Confidence threshold <output id="threshold">25%</output>
+            </label>
+            <input type="range" id="confidence" min="5" max="95" step="5" value="25">
+
+            <div class="btn-row">
+              <button type="button" id="detect" class="primary" disabled>Detect objects</button>
+              <button type="button" id="clear-detect" class="ghost" disabled>Clear</button>
+            </div>
+            <p class="status" id="status" role="status" aria-live="polite">Loading models…</p>
+          </div>
+
+          <div class="panel viewer">
+            <div id="no-object-banner" class="alert alert-info" hidden>
+              <strong>No objects detected</strong> at <span id="no-obj-thresh">25%</span> confidence. Try lowering the slider, using better lighting, or switching models.
+            </div>
+            <div class="preview" id="preview">
+              <p id="empty" class="muted">Your image and bounding boxes will appear here.</p>
+              <canvas id="result" hidden aria-label="Photo with detection boxes"></canvas>
+            </div>
+
+            <div class="kpi-row mini">
+              <div class="kpi"><span class="kpi-label">Objects</span><strong id="kpi-objects">0</strong></div>
+              <div class="kpi"><span class="kpi-label">Avg Conf</span><strong id="kpi-avg-conf">N/A</strong></div>
+              <div class="kpi"><span class="kpi-label">Inference</span><strong id="kpi-ms">0 ms</strong></div>
+              <div class="kpi"><span class="kpi-label">Saved</span><strong id="kpi-saved">—</strong></div>
+            </div>
+
+            <div id="class-counts-bar" class="chip-row"></div>
+
+            <div class="btn-row wrap">
+              <button type="button" id="export-png" class="ghost sm" disabled>Export PNG</button>
+              <button type="button" id="export-csv" class="ghost sm" disabled>Export CSV</button>
+              <button type="button" id="export-pdf" class="ghost sm" disabled>Export PDF</button>
+              <button type="button" id="open-quick-fb" class="ghost sm" disabled>Report issue</button>
+            </div>
+
+            <div class="results-box">
+              <div class="result-heading"><h2>Detections</h2><span id="count" class="muted">0 objects</span></div>
+              <ul id="list" class="det-list"></ul>
+            </div>
+
+            <form id="quick-fb-form" class="inline-form" hidden>
+              <h3>Report Incorrect Detection</h3>
+              <div class="form-grid">
+                <div>
+                  <label for="qfb-type">Issue type</label>
+                  <select id="qfb-type">
+                    <option value="incorrect_label">Incorrect label</option>
+                    <option value="false_detection">False detection</option>
+                    <option value="missed_object">Missed object</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="qfb-expected">Expected class (optional)</label>
+                  <input id="qfb-expected" type="text" placeholder="e.g., ruler">
+                </div>
+              </div>
+              <label for="qfb-notes">Notes</label>
+              <textarea id="qfb-notes" rows="2" placeholder="Describe what happened..."></textarea>
+              <div class="btn-row">
+                <button type="submit" class="primary sm">Submit feedback</button>
+                <button type="button" id="cancel-quick-fb" class="ghost sm">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: BATCH -->
+      <section id="tab-batch" class="tab-panel" hidden>
+        <div class="section-head">
+          <h1>Batch Image Processing</h1>
+          <p class="muted">Select multiple photos to analyze sequentially, save results to history, and download a summary CSV.</p>
+        </div>
+        <div class="panel controls-bar">
+          <div class="ctrl">
+            <label for="batch-model">Model</label>
+            <select id="batch-model"></select>
+          </div>
+          <div class="ctrl">
+            <label for="batch-conf" class="range-label">Threshold <output id="batch-conf-out">25%</output></label>
+            <input type="range" id="batch-conf" min="5" max="95" step="5" value="25">
+          </div>
+          <div class="ctrl grow">
+            <label for="batch-files">Images (JPG, PNG, WebP)</label>
+            <input type="file" id="batch-files" accept="image/jpeg,image/png,image/webp" multiple>
+          </div>
+          <div class="ctrl actions">
+            <button type="button" id="batch-run" class="primary" disabled>Run batch</button>
+            <button type="button" id="batch-csv" class="ghost" disabled>Export CSV</button>
+          </div>
+        </div>
+        <div id="batch-progress-wrap" class="progress-wrap" hidden>
+          <div class="progress-track"><div id="batch-progress-bar" class="progress-bar"></div></div>
+          <span id="batch-status" class="small muted"></span>
+        </div>
+        <div class="kpi-row">
+          <div class="kpi"><span class="kpi-label">Processed</span><strong id="batch-total-imgs">0</strong></div>
+          <div class="kpi"><span class="kpi-label">Total Objects</span><strong id="batch-total-objs">0</strong></div>
+          <div class="kpi"><span class="kpi-label">Zero-Object Files</span><strong id="batch-empty">0</strong></div>
+          <div class="kpi"><span class="kpi-label">Avg Time / Image</span><strong id="batch-avg-ms">0 ms</strong></div>
+        </div>
+        <div id="batch-grid" class="batch-grid"></div>
+      </section>
+
+      <!-- TAB 3: CAMERA -->
+      <section id="tab-camera" class="tab-panel" hidden>
+        <div class="section-head">
+          <h1>Live Camera Detection</h1>
+          <p class="muted">Stream from your webcam to preview live detections or capture a frame to save and export.</p>
+        </div>
+        <div class="panel controls-bar">
+          <div class="ctrl">
+            <label for="cam-model">Model</label>
+            <select id="cam-model"></select>
+          </div>
+          <div class="ctrl">
+            <label for="cam-conf" class="range-label">Threshold <output id="cam-conf-out">30%</output></label>
+            <input type="range" id="cam-conf" min="5" max="95" step="5" value="30">
+          </div>
+          <div class="ctrl actions wrap">
+            <button type="button" id="cam-start" class="primary">Start camera</button>
+            <button type="button" id="cam-stop" class="ghost" disabled>Stop</button>
+            <button type="button" id="cam-live" class="ghost" disabled>Start live loop</button>
+            <button type="button" id="cam-capture" class="ghost" disabled>Capture & save</button>
+            <button type="button" id="cam-png" class="ghost" disabled>Export PNG</button>
+          </div>
+        </div>
+        <p id="cam-status" class="status" role="status">Click Start camera to request webcam permission.</p>
+        <div class="camera-stage panel">
+          <div class="cam-box">
+            <video id="cam-video" playsinline muted autoplay hidden></video>
+            <canvas id="cam-canvas" aria-label="Camera detection overlay"></canvas>
+            <p id="cam-placeholder" class="muted">Camera feed is currently off.</p>
+          </div>
+          <div class="kpi-row mini">
+            <div class="kpi"><span class="kpi-label">Objects</span><strong id="cam-objs">0</strong></div>
+            <div class="kpi"><span class="kpi-label">Inference</span><strong id="cam-ms">0 ms</strong></div>
+            <div class="kpi"><span class="kpi-label">FPS (est.)</span><strong id="cam-fps">0</strong></div>
+          </div>
+          <ul id="cam-list" class="det-list"></ul>
+        </div>
+      </section>
+
+      <!-- TAB 4: HISTORY -->
+      <section id="tab-history" class="tab-panel" hidden>
+        <div class="section-head">
+          <h1>Detection History</h1>
+          <p class="muted">Persisted in Supabase. Regular users see their own scans; admins see everyone's.</p>
+        </div>
+        <div class="panel controls-bar">
+          <div class="ctrl grow">
+            <label for="hist-search">Search filename or class</label>
+            <input id="hist-search" type="search" placeholder="Search...">
+          </div>
+          <div class="ctrl">
+            <label for="hist-model">Model</label>
+            <select id="hist-model"><option value="">All models</option></select>
+          </div>
+          <div class="ctrl">
+            <label for="hist-input">Input type</label>
+            <select id="hist-input">
+              <option value="">All types</option>
+              <option value="upload">Upload</option>
+              <option value="batch">Batch</option>
+              <option value="camera">Camera</option>
+            </select>
+          </div>
+          <div class="ctrl">
+            <label for="hist-empty">Result</label>
+            <select id="hist-empty">
+              <option value="">All results</option>
+              <option value="with">With objects</option>
+              <option value="zero">0 objects</option>
+            </select>
+          </div>
+          <div class="ctrl actions">
+            <button type="button" id="hist-refresh" class="ghost sm">Refresh</button>
+            <button type="button" id="hist-csv" class="ghost sm">Export CSV</button>
+          </div>
+        </div>
+        <div class="panel table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Preview</th><th>Date</th><th>File</th><th>Model</th><th>Type</th><th>Thresh</th><th>Objects</th><th>Time</th><th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="hist-tbody"><tr><td colspan="9" class="center muted">Loading history…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 5: ANALYTICS -->
+      <section id="tab-analytics" class="tab-panel" hidden>
+        <div class="section-head">
+          <h1>Detection Analytics</h1>
+          <p class="muted">Live statistics computed directly from your saved Supabase detection records.</p>
+        </div>
+        <div class="kpi-row">
+          <div class="kpi"><span class="kpi-label">Total Scans</span><strong id="an-scans">0</strong></div>
+          <div class="kpi"><span class="kpi-label">Total Objects</span><strong id="an-objects">0</strong></div>
+          <div class="kpi"><span class="kpi-label">Zero-Object Rate</span><strong id="an-zero-rate">0%</strong></div>
+          <div class="kpi"><span class="kpi-label">Avg Inference</span><strong id="an-avg-ms">0 ms</strong></div>
+          <div class="kpi"><span class="kpi-label">Feedback Count</span><strong id="an-feedback">0</strong></div>
+        </div>
+        <div class="grid-2">
+          <div class="panel"><h2>Scans by Model</h2><div id="chart-models" class="bar-chart"></div></div>
+          <div class="panel"><h2>Objects Detected by Class</h2><div id="chart-classes" class="bar-chart"></div></div>
+          <div class="panel"><h2>Input Type Breakdown</h2><div id="chart-inputs" class="bar-chart"></div></div>
+          <div class="panel"><h2>Recent Activity (Last 7 Days)</h2><div id="chart-days" class="bar-chart"></div></div>
+        </div>
+      </section>
+
+      <!-- TAB 6: MODELS PERFORMANCE DASHBOARD -->
+      <section id="tab-models" class="tab-panel" hidden>
+        <div class="section-head">
+          <h1>Model Performance Dashboard</h1>
+          <p class="muted">Held-out test split metrics, dataset provenance, limitations, confusion matrices, and training curves.</p>
+        </div>
+        <div class="panel table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Model</th><th>Class</th><th>Train / Val / Test</th><th>Boxes</th><th>Precision</th><th>Recall</th><th>F1</th><th>mAP50</th><th>mAP50-95</th>
+              </tr>
+            </thead>
+            <tbody id="models-tbody"><tr><td colspan="9" class="center muted">Loading metrics…</td></tr></tbody>
+          </table>
+        </div>
+        <div id="models-cards" class="models-grid"></div>
+      </section>
+
+      <!-- TAB 7: FEEDBACK -->
+      <section id="tab-feedback" class="tab-panel" hidden>
+        <div class="section-head">
+          <h1>Feedback & Error Reports</h1>
+          <p class="muted">Flag false positives, missed objects, or wrong labels linked to any saved detection.</p>
+        </div>
+        <div class="panel">
+          <h2>Submit Feedback</h2>
+          <form id="fb-form">
+            <div class="form-grid">
+              <div>
+                <label for="fb-det-select">Detection record</label>
+                <select id="fb-det-select" required></select>
+              </div>
+              <div>
+                <label for="fb-type">Issue type</label>
+                <select id="fb-type">
+                  <option value="incorrect_label">Incorrect label</option>
+                  <option value="false_detection">False detection</option>
+                  <option value="missed_object">Missed object</option>
+                </select>
+              </div>
+              <div>
+                <label for="fb-expected">Expected class (optional)</label>
+                <input id="fb-expected" type="text" placeholder="e.g., pencil">
+              </div>
+            </div>
+            <label for="fb-notes">Notes</label>
+            <textarea id="fb-notes" rows="2" placeholder="Explain what was incorrect or missed..."></textarea>
+            <button type="submit" class="primary sm">Submit report</button>
+            <span id="fb-msg" class="small muted"></span>
+          </form>
+        </div>
+        <div class="panel table-wrap">
+          <table>
+            <thead><tr><th>Date</th><th>Detection</th><th>Type</th><th>Expected</th><th>Notes</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody id="fb-tbody"><tr><td colspan="7" class="center muted">No feedback submitted yet.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 8: ADMIN PANEL -->
+      <section id="tab-admin" class="tab-panel" hidden>
+        <div class="section-head">
+          <h1>Admin Management Panel</h1>
+          <p class="muted">Manage user roles and active access, review reported errors, and edit model limitation notes.</p>
+        </div>
+        <div class="panel table-wrap">
+          <h2>Users & Roles</h2>
+          <table>
+            <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
+            <tbody id="admin-users-tbody"></tbody>
+          </table>
+        </div>
+        <div class="panel table-wrap">
+          <h2>All Feedback Reports</h2>
+          <table>
+            <thead><tr><th>Date</th><th>User ID</th><th>Type</th><th>Expected</th><th>Notes</th><th>Status</th><th>Delete</th></tr></thead>
+            <tbody id="admin-fb-tbody"></tbody>
+          </table>
+        </div>
+        <div class="panel">
+          <h2>Update Model Metadata Notes</h2>
+          <div id="admin-models-editor"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <p>Photos are processed in your browser with ONNX Runtime Web. <a href="/credits.html">Photo and software credits</a></p>
+    </footer>
+  </div>
+
+  <!-- DETAIL MODAL -->
+  <div id="detail-modal" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="modal-title">Detection Details</h2>
+        <button type="button" id="modal-close" class="ghost sm">Close</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+</body>
+</html>

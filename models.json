@@ -1,0 +1,29 @@
+[
+  {
+    "id": "m1-knife",
+    "title": "M1: Kitchen Knife",
+    "file": "/models/m1-knife.onnx",
+    "size": 320,
+    "labels": [
+      "kitchen_knife"
+    ]
+  },
+  {
+    "id": "m2-pencil",
+    "title": "M2: Pencil",
+    "file": "/models/m2-pencil.onnx",
+    "size": 320,
+    "labels": [
+      "pencil"
+    ]
+  },
+  {
+    "id": "m3-ruler",
+    "title": "M3: Ruler",
+    "file": "/models/m3-ruler.onnx",
+    "size": 320,
+    "labels": [
+      "ruler"
+    ]
+  }
+]
